@@ -30,18 +30,25 @@ Make it play chess well, and make every improvement measurable.
 
 The first two items establish the measurement infrastructure that lets every subsequent change be tested in self-play and (eventually) against rated opponents. UCI is built against the current constant-depth engine — no search improvements required first; the protocol doesn't care what your search does, only that it produces a `bestmove`. From there each engine improvement ships with a self-play Elo delta in its PR body.
 
-- UCI adapter (constant-depth search; time control ignored initially)
-- Tournament harness (cute-chess) with self-play A/B + Stockfish skill ladder
-- Alpha-beta pruning
-- Iterative deepening with time management
-- Zobrist hashing
-- Transposition table
-- Move ordering: MVV-LVA, killer moves, history heuristic
-- Quiescence search
-- Piece-square tables
-- Basic positional evaluation: mobility, pawn structure, king safety
+- [x] UCI adapter (constant-depth search; time control ignored initially)
+- [x] Tournament harness (cute-chess) with self-play A/B, Stockfish skill ladder, and gauntlets
+- [x] Alpha-beta pruning
+- [x] Iterative deepening with time management
+- [x] Move ordering: PV move along the previous principal variation
+- [x] Move ordering: MVV-LVA
+- [x] Quiescence search
+- [x] Piece-square tables
+- [ ] Zobrist hashing
+- [ ] Repetition and 50-move draw detection
+- [ ] Transposition table
+- [ ] Move ordering: killer moves, history heuristic
+- [ ] Basic positional evaluation: mobility, pawn structure, king safety
+
+The build order diverged from the original list: ordering and quiescence went ahead of Zobrist/TT because they were smaller and expected to pay more per hour.
 
 **Test gates:** every PR after the harness lands carries a self-play Elo delta vs. prior tip. End-of-phase: in self-tournament against the phase-2 engine, wins ≥80%. First scoring result against Stockfish skill 0 expected after alpha-beta + iterative deepening (likely with TT) — that becomes the engine's first anchored absolute Elo.
+
+**Progress:** the first anchored result came without a TT: 57.5% vs. Stockfish Skill 0 at 120+1 (`8cd638a`, PV + MVV-LVA). With quiescence and PSTs (`e3f65cc`), a 120+1 gauntlet scored 80% vs. Skill 0, 75% vs. Skill 1, and 30–45% vs. Skills 2–4. That puts it roughly at 1600 CCRL Blitz, and the number is noisy.
 
 ## Phase 4 — Strength climbing
 

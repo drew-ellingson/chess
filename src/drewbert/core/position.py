@@ -19,7 +19,7 @@ class Undo:
     prev_castling_rights: CastlingRights
     prev_en_passant_target: Square | None
     prev_halfmove_clock: int
-    # Phase 3 will add: prev_zobrist_hash: int
+    prev_zobrist_hash: int
 
 
 @dataclass
@@ -40,6 +40,8 @@ class Position:
     en_passant_target: Square | None
     halfmove_clock: int
     fullmove_number: int
+    zobrist_hash: int
+    previous_zobrist_hashes: list[int]
 
     def piece_at(self, square: Square) -> Piece | None:
         return self.squares[square]
