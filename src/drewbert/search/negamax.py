@@ -1,6 +1,7 @@
 import time
 from dataclasses import dataclass, field
 
+from drewbert.core.draws import is_insufficient_material, is_repetition
 from drewbert.core.helpers import move_applied
 from drewbert.core.move import Move
 from drewbert.core.movegen import generate_legal_moves, is_in_check, is_noisy
@@ -10,6 +11,8 @@ from drewbert.search.types import PositionEvalFn, SearchContext, SearchResult, S
 
 CHECKMATE_SCORE = 10000000
 STALEMATE_SCORE = 0
+DRAW_SCORE = -30  # contempt - prefer to keep playing
+
 NODE_CHECK_FREQUENCY = 300
 
 PIECE_VALUE_RANKINGS = {
@@ -110,6 +113,9 @@ def quiescence(
     ):
         raise SearchTimeout("Deadline has been exceeded")
 
+    if is_insufficient_material(position):
+        return -DRAW_SCORE
+
     curr_eval = position_evaluator(position) * sign
 
     # look at captures only unless in check, then look at all legal moves.
@@ -200,6 +206,9 @@ def negamax(
         and time.monotonic() >= context.deadline
     ):
         raise SearchTimeout("Deadline has been exceeded")
+
+    if plies_from_root >= 1 and (is_repetition(position) or is_insufficient_material(position)):
+        return NegamaxReturn(-DRAW_SCORE, [])
 
     legal_moves = generate_legal_moves(position)
     if not legal_moves:

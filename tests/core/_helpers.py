@@ -32,6 +32,8 @@ _POSITION_FIELDS = (
     "en_passant_target",
     "halfmove_clock",
     "fullmove_number",
+    "zobrist_hash",
+    "zobrist_hash_history",
 )
 
 

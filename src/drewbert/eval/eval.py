@@ -1,6 +1,7 @@
 from drewbert.core.position import Color, Piece, Position
 from drewbert.core.types import PieceType
 
+CONTEMPT_VALUE = -30
 PIECE_VALUES = {
     PieceType.PAWN: 100,
     PieceType.ROOK: 500,

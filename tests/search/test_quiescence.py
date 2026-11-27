@@ -41,7 +41,9 @@ EXCHANGE_VALUE = -100
 CHECKMATED_FEN = "R5k1/5ppp/8/8/8/8/8/7K b - - 0 1"
 # Nc7+ forks Ke8 and Ra8. Black has no captures, so stand pat says +200 (rook vs knight), but Black must move
 # the king out of check and then Nxa8 leaves Black a knight down: the true quiescence value is -300.
-KNIGHT_FORK_IN_CHECK_FEN = "r3k3/2N5/8/8/8/8/8/7K b - - 0 1"
+# One pawn each keeps enough material on the board after Nxa8. Without them it would be king and knight against
+# a lone king, which is a dead draw, so the line wouldn't test forced evasions any more.
+KNIGHT_FORK_IN_CHECK_FEN = "r3k3/p1N5/8/8/8/8/7P/7K b - - 0 1"
 
 
 def q(fen: str, alpha: int = FULL_WINDOW[0], beta: int = FULL_WINDOW[1], plies_from_root: int = 0) -> int:
