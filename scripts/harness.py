@@ -159,9 +159,11 @@ def resolve_and_provision_sha(ref: str) -> tuple[str, Path]:
     """Resolve `ref` to a short SHA and ensure a worktree exists for it.
 
     Worktrees are cached at WORKTREE_ROOT/<short-sha>/. If the worktree directory is populated,
-    we skip both `git worktree add` and `uv sync`. If the worktree direcotry exists but
-    is not populated, we remove the directory and prune worktrees before rebuilding. First
-    invocation for a SHA takes ~10s, subsequent invocations are free.
+    we skip both `git worktree add` and `uv sync`. Otherwise we remove any half-built directory and
+    prune before rebuilding. The prune matters even when the directory is gone entirely: macOS
+    periodically deletes old files under /tmp, which leaves git's worktree registration behind,
+    and `git worktree add` refuses a path that is still registered. First invocation for a SHA
+    takes ~10s, subsequent invocations are free.
     """
     short_sha = subprocess.run(
         ["git", "rev-parse", "--short=8", ref],
@@ -174,9 +176,9 @@ def resolve_and_provision_sha(ref: str) -> tuple[str, Path]:
     worktree_path = WORKTREE_ROOT / short_sha
     if worktree_path.exists() and Path.is_file(Path(worktree_path / ".git")):
         return short_sha, worktree_path
-    elif worktree_path.exists():
+    if worktree_path.exists():
         shutil.rmtree(worktree_path)
-        subprocess.run(["git", "worktree", "prune"], cwd=REPO_ROOT)
+    subprocess.run(["git", "worktree", "prune"], cwd=REPO_ROOT, check=True)
 
     WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
     # --detach avoids polluting the branch list with worktree-owned refs.
