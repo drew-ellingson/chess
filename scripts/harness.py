@@ -9,6 +9,7 @@ Usage:
     uv run scripts/harness.py --drewbert-sha HEAD=drewbert-head main --external stockfish=stockfish-level-1
     uv run scripts/harness.py --drewbert-sha HEAD=drewbert-head main:materialistic=drewbert-main
     uv run scripts/harness.py --gauntlet --drewbert-sha HEAD --external stockfish-level-0 stockfish-level-1
+    uv run scripts/harness.py --sprt --drewbert-sha HEAD=drewbert-head origin/main=drewbert-main
 
 `--external` also accepts preset names from EXTERNAL_PRESETS (`stockfish-level-0` .. `stockfish-level-20`),
 each a binary plus its own UCI options, so one tournament can include the same binary at several strengths.
@@ -17,6 +18,9 @@ A preset's name is its default engine name.
 `--gauntlet` switches from a round robin to a gauntlet: the first engine listed (the first `--drewbert-sha`,
 or the first `--external` if there are none) plays every other engine, and the others never play each other.
 It runs GAUNTLET_ROUNDS rounds, each of GAMES games against every opponent.
+
+`--sprt` takes exactly two engines and stops when cutechess's SPRT decides whether the first is stronger
+than the second (bounds in the SPRT_* constants), or after SPRT_MAX_ROUNDS rounds. It's the merge gate.
 
 Any engine can take an optional `=LABEL` suffix, used as its name in cutechess output and the PGN.
 Unlabeled engines default to `drewbert-<short-sha>` or the binary's basename. Labels must be unique,
@@ -75,6 +79,17 @@ TIME_CONTROL = "120+1"
 TOURNAMENT_TYPE = "round-robin"
 # Gauntlet total games = GAUNTLET_ROUNDS * GAMES * number of opponents.
 GAUNTLET_ROUNDS = 20
+# SPRT mode (--sprt): a two-engine match that stops as soon as the evidence decides between H0 "the
+# first engine is no stronger than ELO0" and H1 "it is stronger by ELO1", with false-pass rate ALPHA
+# and false-fail rate BETA. SPRT is built to be checked after every game, unlike stopping on a LOS
+# threshold, which with a peek per game passes a no-op change far more often than 5% of the time.
+# A smaller ELO1 detects smaller gains but takes many more games; near the boundary, expect a few
+# hundred games for these bounds. SPRT_MAX_ROUNDS caps the match if neither hypothesis is accepted.
+SPRT_ELO0 = 0
+SPRT_ELO1 = 30
+SPRT_ALPHA = 0.05
+SPRT_BETA = 0.05
+SPRT_MAX_ROUNDS = 500
 PGN_OUT = "games.pgn"
 OPENINGS_FILE = Path(REPO_ROOT / "opening_books/Unique_v170623.pgn")
 GAMES = 2
@@ -219,15 +234,19 @@ def build_external_engine_block(name: str, resolved: str, options: dict[str, str
     return parts
 
 
-def build_cutechess_command(engine_blocks: list[list[str]], gauntlet: bool) -> list[str]:
+def build_cutechess_command(engine_blocks: list[list[str]], gauntlet: bool, sprt: bool) -> list[str]:
     """Full cutechess-cli command for the given engines.
 
-    With `gauntlet`, the first engine block plays every other engine for GAUNTLET_ROUNDS rounds;
-    otherwise all engines play a TOURNAMENT_TYPE tournament for ROUNDS rounds.
+    With `gauntlet`, the first engine block plays every other engine for GAUNTLET_ROUNDS rounds. With
+    `sprt`, the two engines play until the SPRT accepts a hypothesis, or for SPRT_MAX_ROUNDS rounds.
+    Otherwise all engines play a TOURNAMENT_TYPE tournament for ROUNDS rounds.
     """
+    rounds = GAUNTLET_ROUNDS if gauntlet else SPRT_MAX_ROUNDS if sprt else ROUNDS
     cmd = ["cutechess-cli"]
     for block in engine_blocks:
         cmd.extend(block)
+    if sprt:
+        cmd.extend(["-sprt", f"elo0={SPRT_ELO0}", f"elo1={SPRT_ELO1}", f"alpha={SPRT_ALPHA}", f"beta={SPRT_BETA}"])
     cmd.extend(
         [
             "-each",
@@ -236,7 +255,7 @@ def build_cutechess_command(engine_blocks: list[list[str]], gauntlet: bool) -> l
             "-tournament",
             "gauntlet" if gauntlet else TOURNAMENT_TYPE,
             "-rounds",
-            str(GAUNTLET_ROUNDS if gauntlet else ROUNDS),
+            str(rounds),
             "-repeat",
             "-concurrency",
             str(CONCURRENCY),
@@ -298,10 +317,17 @@ def main() -> None:
         action="store_true",
         help="first engine listed plays every other engine; the others don't play each other",
     )
+    parser.add_argument(
+        "--sprt",
+        action="store_true",
+        help="two engines only: stop when an SPRT (bounds in SPRT_* constants) says the first is or isn't stronger",
+    )
     args = parser.parse_args()
 
     if len(args.drewbert_sha) + len(args.external) < 2:
         sys.exit("Need at least 2 engines total across --drewbert-sha and --external")
+    if args.sprt and (args.gauntlet or len(args.drewbert_sha) + len(args.external) != 2):
+        sys.exit("--sprt needs exactly 2 engines and can't be combined with --gauntlet")
 
     # Parse labels and resolve external binaries first, so a bad spec or a missing engine exits
     # before any worktree is built. Name collisions need the short SHAs, so they're checked after.
@@ -339,7 +365,13 @@ def main() -> None:
         total_games = GAUNTLET_ROUNDS * GAMES * (len(engine_blocks) - 1)
         print(f"Gauntlet: {names[0]} vs {len(engine_blocks) - 1} opponents, {total_games} games at {TIME_CONTROL}")
 
-    cmd = keep_awake(build_cutechess_command(engine_blocks, gauntlet=args.gauntlet))
+    if args.sprt:
+        print(
+            f"SPRT: {names[0]} vs {names[1]}, H0 elo<={SPRT_ELO0} vs H1 elo>={SPRT_ELO1}, "
+            f"alpha={SPRT_ALPHA} beta={SPRT_BETA}, at most {SPRT_MAX_ROUNDS * GAMES} games at {TIME_CONTROL}"
+        )
+
+    cmd = keep_awake(build_cutechess_command(engine_blocks, gauntlet=args.gauntlet, sprt=args.sprt))
     print("Running:", shlex.join(cmd))
     subprocess.run(cmd, check=True)
 
