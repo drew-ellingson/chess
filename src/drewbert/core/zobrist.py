@@ -3,6 +3,7 @@ from dataclasses import fields
 
 from drewbert.core.types import CastlingRights, Color, Piece, PieceType, Square
 
+# generator is used so keys across runs are stable
 _rng = random.Random(0xD3EB3E7)
 
 PIECE_SQUARE_KEYS = {c: {p: {k: _rng.getrandbits(64) for k in range(64)} for p in PieceType} for c in Color}
@@ -14,6 +15,7 @@ EN_PASSANT_KEYS = {chr(97 + k): _rng.getrandbits(64) for k in range(8)}
 def gen_zobrist_hash(
     squares: list[Piece | None], castling_rights: CastlingRights, side_to_move: Color, en_passant_target: Square | None
 ) -> int:
+    """Create zobrist hash given the components of a given position."""
     zhash = 0
     for sq, piece in enumerate(squares):
         if piece is not None:

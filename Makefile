@@ -8,7 +8,7 @@
 # Targets are intentionally simple wrappers around `uv run <tool>` so that
 # the canonical invocation lives here, not scattered across docs.
 
-.PHONY: fix check pre-pr fmt lint type test harness-match-vs-main harness-sprt-vs-main harness-gauntlet-stockfish
+.PHONY: fix check pre-pr fmt lint type test profile harness-match-vs-main harness-sprt-vs-main harness-gauntlet-stockfish
 
 fix:
 	uv run ruff format
@@ -29,6 +29,10 @@ test:
 	uv run pytest -m "not slow"
 
 pre-pr: fix check
+
+# Time a fixed-depth search over a position suite and print a cProfile breakdown; see benchmarks/search/README.md.
+profile:
+	uv run python benchmarks/search/run.py
 
 # Stockfish skill levels for the gauntlet; override with e.g. `make harness-gauntlet-stockfish SF_LEVELS="0 1 2"`.
 SF_LEVELS ?= 0 1 2 3 4 5

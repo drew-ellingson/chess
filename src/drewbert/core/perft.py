@@ -1,5 +1,4 @@
 """Perft — Performance Test for move generation correctness.
-    prev_zobrist_hash: int
 
 Counts legal-move-tree leaves at a given depth. Compared against published
 reference values to validate move generation. Bugs in special moves

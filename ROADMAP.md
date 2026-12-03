@@ -38,35 +38,80 @@ The first two items establish the measurement infrastructure that lets every sub
 - [x] Move ordering: MVV-LVA
 - [x] Quiescence search
 - [x] Piece-square tables
-- [ ] Zobrist hashing
-- [ ] Repetition and 50-move draw detection
-- [ ] Transposition table
-- [ ] Move ordering: killer moves, history heuristic
-- [ ] Basic positional evaluation: mobility, pawn structure, king safety
+- [x] Zobrist hashing
+- [x] Repetition and insufficient-material draw detection
+- [ ] 50-move rule
+- [ ] Basic positional evaluation: mobility, pawn structure, king safety (optional: NNUE replaces the handcrafted eval in phase 4)
 
 The build order diverged from the original list: ordering and quiescence went ahead of Zobrist/TT because they were smaller and expected to pay more per hour.
 
 **Test gates:** every PR after the harness lands carries a self-play Elo delta vs. prior tip. End-of-phase: in self-tournament against the phase-2 engine, wins ≥80%. First scoring result against Stockfish skill 0 expected after alpha-beta + iterative deepening (likely with TT) — that becomes the engine's first anchored absolute Elo.
 
-**Progress:** the first anchored result came without a TT: 57.5% vs. Stockfish Skill 0 at 120+1 (`8cd638a`, PV + MVV-LVA). With quiescence and PSTs (`e3f65cc`), a 120+1 gauntlet scored 80% vs. Skill 0, 75% vs. Skill 1, and 30–45% vs. Skills 2–4. That puts it roughly at 1600 CCRL Blitz, and the number is noisy.
+**Progress:** the first anchored result came without a TT: 57.5% vs. Stockfish Skill 0 at 120+1 (`8cd638a`, PV + MVV-LVA). With quiescence and PSTs (`e3f65cc`), a 120+1 gauntlet scored 80% vs. Skill 0, 75% vs. Skill 1, and 30–45% vs. Skills 2–4. That puts it roughly at 1600 CCRL Blitz, and the number is noisy. Zobrist hashing and draw detection passed the SPRT merge gate (`make harness-sprt-vs-main`) against `main`.
 
-## Phase 4 — Strength climbing
+From here on, the merge gate for a strength PR is the SPRT against `main`, not a fixed-length match.
 
-Optional. Pick any combination — these levers compose, each pushes rating from a different direction.
+## The plan from here: concepts in Python, then the port to Rust
 
-- **Classical refinements:** null-move, late move reductions, futility pruning, aspiration windows.
-- **NNUE:** pivot to learned evaluation trained from self-play, replacing the handcrafted eval.
-- **Port hot paths to Rust (or another compiled language).** Movegen, `Position`, and parts of search dominate wall-clock in Python. A compiled port lets the same search reach deeper at the same time budget — meaningful Elo just from depth. Typically the *last* lever applied: porting before the algorithms stabilize (≥ end of phase 3) means rewriting twice, and you want a Python baseline to benchmark against. Also natural to defer past phase 6 so a functional engine + app exist before the rewrite churn.
+Search depth in Python sits below 5 at blitz time controls, and the NNUE plan needs far more search throughput than Python can deliver for self-play data. That makes a port to Rust necessary, not optional. The order is chosen so that a new engine concept and a new language are never learned at the same time:
 
-## Phase 5 — Web app
+1. **Phase 4:** learn every remaining engine concept in Python, where the tools and tests are familiar.
+2. **Phase 5:** port to Rust, rebuilding only things already understood. The Python engine is frozen and becomes the reference the Rust engine is checked against.
+3. **Phase 6:** climb strength in Rust: NNUE at scale and search refinements.
+
+Measured on 2026-11-30, as context for what Python can and can't do: drewbert perft runs at about 75k nodes/s, while python-chess's pure-Python bitboards manage about 560k nodes/s. So bitboards have roughly 7–8× headroom on movegen in Python, worth about 3.5–4× on search speed, or about one ply. A compiled bitboard engine is expected to be two orders of magnitude faster than today's engine.
+
+## Phase 4 — Remaining concepts, in Python
+
+Each item is something new to learn. Speed matters only as far as it makes testing practical.
+
+- [ ] Transposition table: best-move hints first, then stored scores with bounds (see explainer 05)
+- [ ] Move ordering: killer moves, history heuristic
+- [ ] Bitboard board representation and move generation, with legality from check and pin masks instead of make-and-test
+- [ ] Minimal NNUE pipeline: self-play data generation → PyTorch training → exported quantised weights → inference with incremental accumulator updates
+
+**Test gates:**
+- TT and move ordering: SPRT pass against `main`. Search results unchanged where they should be: same best move and score at a fixed depth with the TT off.
+- Bitboards: the full perft suite, plus nodes/s in `benchmarks/perft` and `benchmarks/search` against the mailbox baseline.
+- NNUE: judged on the pipeline, not on Elo at a real time control, because Python is too slow at both inference and data generation for the net to show its strength there.
+  - Incremental accumulator output equals a from-scratch forward pass on every position.
+  - A reference forward pass, in Python with the same quantised integer arithmetic, matches inference exactly.
+  - At a **fixed depth**, which removes the speed penalty, the NNUE beats material-only eval and approaches the handcrafted eval.
+
+## Phase 5 — Port to Rust
+
+Rebuild what is already understood, to learn Rust. No new engine concepts in this phase.
+
+- [ ] Tag the Python engine as the frozen reference before starting
+- [ ] Bitboard position and move generation
+- [ ] Search with TT, move ordering and quiescence; the handcrafted eval
+- [ ] UCI adapter; the harness learns to build Rust engines in worktrees
+- [ ] NNUE inference loading the weights format from phase 4; self-play data generation moves to Rust
+
+**Test gates:**
+- Perft matches the published counts.
+- **Root-score parity:** at a fixed depth with the TT off and the same eval, Rust and the Python reference return the same root score on a position suite. Alpha-beta's root value doesn't depend on move order, though node counts will differ. Check that this holds for quiescence and draw rules before relying on it.
+- NNUE inference matches the Python reference forward pass exactly.
+- SPRT against the frozen Python reference.
+
+## Phase 6 — Strength climbing, in Rust
+
+Optional, and the levers compose.
+
+- **NNUE at scale:** larger data sets, bigger nets, repeated rounds of self-play bootstrapping. Self-play data only, no external games or labels.
+- **Classical refinements:** null-move pruning, late move reductions, futility pruning, aspiration windows.
+- **Speed:** profile-driven work on accumulator updates, memory layout and vectorised loops.
+
+## Phase 7 — Web app
 
 - FastAPI backend
 - Websocket for live play
 - JS frontend with a board widget (chessboardjs or react-chessboard)
+- The backend drives the Rust engine over UCI, or through PyO3 bindings
 
 **Test gate:** full game playable in the browser.
 
-## Phase 6 — Offshoots
+## Phase 8 — Offshoots
 
 - Lichess game analysis (pull PGN via API, run through engine, surface mistake patterns)
 - Variants (new pieces, possibly drafting)
@@ -74,8 +119,10 @@ Optional. Pick any combination — these levers compose, each pushes rating from
 
 ## Deferred — movegen optimizations
 
-Captured here so they don't get lost; not gating any phase. Most are worth a
-second look before phase 3 turns movegen into a tight hot path under alpha-beta.
+Captured here so they don't get lost; not gating any phase. The bitboard
+rewrite in phase 4 replaces the mailbox movegen these apply to, so most of them
+are moot unless the mailbox code is kept around for longer. The profile from
+`make profile` on 2026-11-30 confirmed the first and last as real costs.
 
 - **Remove `Coord` NamedTuple from movegen.** Operate on integer square
   indices throughout. Eliminates per-square allocation and the positional /

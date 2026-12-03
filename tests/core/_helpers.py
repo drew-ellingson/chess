@@ -34,6 +34,7 @@ _POSITION_FIELDS = (
     "fullmove_number",
     "zobrist_hash",
     "zobrist_hash_history",
+    "remaining_material",
 )
 
 
