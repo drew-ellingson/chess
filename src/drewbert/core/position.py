@@ -41,7 +41,8 @@ class Position:
     Each entry is a `Piece` or `None`.
 
     zobrist_hash_history is only appended and removed by make and unmake_move.
-    Any copy of a position object creates a fresh hash history object.
+    Any copy of a position object creates a fresh hash history object as long as
+    deepcopy or dataclasses.replace is used
 
     remaining_material is used for checking insufficient material draw conditions.
     """
@@ -52,7 +53,7 @@ class Position:
     en_passant_target: Square | None
     halfmove_clock: int
     fullmove_number: int
-    remaining_material: Counter = field(init=False)
+    remaining_material: Counter[Piece] = field(init=False)
     zobrist_hash: int = field(init=False)
     zobrist_hash_history: list[int] = field(init=False, compare=False, default_factory=list)
 
@@ -118,7 +119,7 @@ class Position:
         self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][from_piece.type][move.from_square]
 
         # handling castling - can identify by king moving either 2 or 3 spaces horizontally.
-        if from_piece is not None and from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) == 2:
+        if from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) == 2:
             # move the rook and handle castling rights
             if move.to_square % 8 == 6:  # kingside castling:
                 self.squares[move.to_square - 1] = self.squares[move.to_square + 1]
@@ -140,14 +141,14 @@ class Position:
                     self.castling_rights = replace(self.castling_rights, black_kingside=False, black_queenside=False)
 
         # non-castling king moves - update castling rights
-        if from_piece is not None and from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) != 2:
+        if from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) != 2:
             if self.side_to_move == Color.WHITE:
                 self.castling_rights = replace(self.castling_rights, white_kingside=False, white_queenside=False)
             if self.side_to_move != Color.WHITE:
                 self.castling_rights = replace(self.castling_rights, black_kingside=False, black_queenside=False)
 
         # rook moves - update castling rights
-        if from_piece is not None and from_piece.type == PieceType.ROOK:
+        if from_piece.type == PieceType.ROOK:
             if self.side_to_move == Color.WHITE:
                 if move.from_square == 0:
                     self.castling_rights = replace(self.castling_rights, white_queenside=False)
@@ -186,12 +187,7 @@ class Position:
 
         # handling en passant captures
         dir = 1 if self.side_to_move == Color.WHITE else -1
-        if (
-            self.en_passant_target
-            and move.to_square == self.en_passant_target
-            and from_piece is not None
-            and from_piece.type == PieceType.PAWN
-        ):
+        if self.en_passant_target and move.to_square == self.en_passant_target and from_piece.type == PieceType.PAWN:
             captured = self.piece_at(self.en_passant_target - (8 * dir))
             self.squares[self.en_passant_target - (8 * dir)] = None
             if captured is None:
@@ -204,18 +200,14 @@ class Position:
             self.zobrist_hash ^= EN_PASSANT_KEYS[chr(97 + (self.en_passant_target % 8))]
 
         dir = +1 if self.side_to_move == Color.WHITE else -1
-        if (
-            abs(move.from_square - move.to_square) == 16
-            and from_piece is not None
-            and from_piece.type == PieceType.PAWN
-        ):
+        if abs(move.from_square - move.to_square) == 16 and from_piece.type == PieceType.PAWN:
             self.en_passant_target = move.to_square - (8 * dir)
             self.zobrist_hash ^= EN_PASSANT_KEYS[chr(97 + (self.en_passant_target % 8))]
         else:
             self.en_passant_target = None
 
         # halfmove update
-        if captured is not None or (from_piece is not None and from_piece.type == PieceType.PAWN):
+        if captured is not None or from_piece.type == PieceType.PAWN:
             self.halfmove_clock = 0
         else:
             self.halfmove_clock += 1

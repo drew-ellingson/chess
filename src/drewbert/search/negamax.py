@@ -99,7 +99,7 @@ def quiescence(
     the current position. Negamax at depth 0 already generates all legal moves, so no need to recompute it here.
 
     Returns -CHECKMATE_SCORE + plies_from_root on checkmate.
-    Returns -DRAW_SCORE if 2-insufficient material or stalemate
+    Returns -DRAW_SCORE if insufficient materiale
     Returns current position eval on beta cutoff.
     Returns static eval in quiet positions.
     """
@@ -210,9 +210,10 @@ def negamax(
         raise SearchTimeout("Deadline has been exceeded")
 
     # depth 0 case deferred to quiescence node
-    if depth > 0 and is_insufficient_material(position):
-        return NegamaxReturn(-DRAW_SCORE, [])
-    if plies_from_root >= 1 and is_repetition(position):
+
+    if (plies_from_root >= 1 and is_repetition(position)) or (
+        (plies_from_root >= 1 and depth > 0) and is_insufficient_material(position)
+    ):
         return NegamaxReturn(-DRAW_SCORE, [])
 
     legal_moves = generate_legal_moves(position)

@@ -1,3 +1,6 @@
+"""This module contains the information necessary to generate zobrist hash keys from any arbitrary position
+The keys used are custom-generated and are incompatible with python-chess polyglot keys"""
+
 import random
 from dataclasses import fields
 

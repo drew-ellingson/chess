@@ -132,6 +132,39 @@ def test_quiescence_scores_a_capture_into_insufficient_material_as_a_draw() -> N
     assert value == DRAW_SCORE
 
 
+def test_insufficient_material_at_the_root_is_still_searched() -> None:
+    """Like a repetition, a dead position at the root still has to produce a move: the root is never cut short.
+    Every child is dead too, so the value is the draw score as seen by the side to move."""
+    position = parse_fen("4k3/8/8/8/8/8/8/4KN2 w - - 0 1")
+
+    result = negamax(position, materialistic_position_eval, SearchContext(depth_limit=2), depth=2, plies_from_root=0)
+
+    assert result.pv, "the root should return a line, not an empty draw result"
+    assert result.val == DRAW_SCORE
+
+
+def test_winning_two_bishop_ending_at_the_root_is_not_scored_as_a_draw() -> None:
+    """Bishops on c1 (dark) and c2 (light) force mate. A colour check based on square-index parity sees two even
+    indices, calls the bishops same-coloured and the position dead, and drewbert stops playing for the win."""
+    position = parse_fen("4k3/8/8/8/8/8/2B5/2B1K3 w - - 0 1")
+
+    result = negamax(position, materialistic_position_eval, SearchContext(depth_limit=2), depth=2, plies_from_root=0)
+
+    assert result.pv
+    assert result.val > 500, "two bishops up should score as two bishops up, not as a draw"
+
+
+def test_repeated_position_at_the_horizon_scores_as_a_draw() -> None:
+    """Insufficient material is left to quiescence at depth 0, but quiescence doesn't check repetition. So
+    negamax has to keep checking repetition at the horizon itself."""
+    position = play(LOSING_SIDE_FEN, *LOSING_SIDE_HISTORY, LOSING_SIDE_REPEAT)
+
+    result = negamax(position, materialistic_position_eval, SearchContext(depth_limit=1), depth=0, plies_from_root=1)
+
+    assert result.val == -DRAW_SCORE
+    assert result.pv == []
+
+
 def test_best_move_returns_a_legal_move_with_insufficient_material_at_the_root() -> None:
     position = parse_fen("4k3/8/8/8/8/8/8/4KN2 w - - 0 1")
     legal = {repr(m) for m in generate_legal_moves(position)}
