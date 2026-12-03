@@ -1,6 +1,7 @@
 import time
 from dataclasses import dataclass, field
 
+from drewbert.core.draws import is_insufficient_material, is_repetition
 from drewbert.core.helpers import move_applied
 from drewbert.core.move import Move
 from drewbert.core.movegen import generate_legal_moves, is_in_check, is_noisy
@@ -9,7 +10,8 @@ from drewbert.core.types import PieceType
 from drewbert.search.types import PositionEvalFn, SearchContext, SearchResult, SearchTimeout
 
 CHECKMATE_SCORE = 10000000
-STALEMATE_SCORE = 0
+DRAW_SCORE = -30  # contempt - prefer to keep playing
+
 NODE_CHECK_FREQUENCY = 300
 
 PIECE_VALUE_RANKINGS = {
@@ -97,6 +99,7 @@ def quiescence(
     the current position. Negamax at depth 0 already generates all legal moves, so no need to recompute it here.
 
     Returns -CHECKMATE_SCORE + plies_from_root on checkmate.
+    Returns -DRAW_SCORE if insufficient materiale
     Returns current position eval on beta cutoff.
     Returns static eval in quiet positions.
     """
@@ -109,6 +112,9 @@ def quiescence(
         and time.monotonic() >= context.deadline
     ):
         raise SearchTimeout("Deadline has been exceeded")
+
+    if is_insufficient_material(position):
+        return -DRAW_SCORE
 
     curr_eval = position_evaluator(position) * sign
 
@@ -171,7 +177,9 @@ def negamax(
     Returns score relative to the current player, as well as the principal variation move line required
     to reach that evaluation.
 
-    Returns -CHECKMATE_SCORE sentinel in case of checkmate. Returns STALEMATE_SCORE in case of stalemate
+    Returns -CHECKMATE_SCORE sentinel in case of checkmate. Returns -DRAW_SCORE in case of stalemate
+    or insufficient material or 2-fold repetition.
+
     In case of multiple checkmates in the search tree, uses minimal plies_from_root value to prioritize
     faster checkmate.
 
@@ -201,11 +209,18 @@ def negamax(
     ):
         raise SearchTimeout("Deadline has been exceeded")
 
+    # depth 0 case deferred to quiescence node
+
+    if (plies_from_root >= 1 and is_repetition(position)) or (
+        (plies_from_root >= 1 and depth > 0) and is_insufficient_material(position)
+    ):
+        return NegamaxReturn(-DRAW_SCORE, [])
+
     legal_moves = generate_legal_moves(position)
     if not legal_moves:
         # handle terminal cases
         if not is_in_check(position, position.side_to_move):
-            return NegamaxReturn(STALEMATE_SCORE, [])
+            return NegamaxReturn(-DRAW_SCORE, [])
         else:
             return NegamaxReturn(-CHECKMATE_SCORE + plies_from_root, [])
 

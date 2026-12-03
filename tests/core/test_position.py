@@ -221,6 +221,23 @@ def test_rook_move_from_h1_strips_white_kingside() -> None:
     assert pos.castling_rights.white_queenside is True
 
 
+@pytest.mark.parametrize(
+    ("fen", "frm", "to"),
+    [
+        pytest.param("4k3/8/8/R7/8/8/8/R3K2R w KQ - 0 1", "a5", "a6", id="white-a-file"),
+        pytest.param("4k3/8/8/7R/8/8/8/R3K2R w KQ - 0 1", "h5", "h6", id="white-h-file"),
+        pytest.param("r3k2r/8/8/8/r7/8/8/4K3 b kq - 0 1", "a4", "a3", id="black-a-file"),
+        pytest.param("r3k2r/8/8/8/7r/8/8/4K3 b kq - 0 1", "h4", "h3", id="black-h-file"),
+    ],
+)
+def test_rook_move_off_its_home_square_keeps_castling_rights(fen: str, frm: str, to: str) -> None:
+    """Only a rook leaving its home corner loses a right. A second rook elsewhere on the a- or h-file doesn't,
+    while the home rook is still in place."""
+    before = parse_fen(fen).castling_rights
+    pos = _apply(fen, frm, to)
+    assert pos.castling_rights == before
+
+
 def test_rook_capture_on_h8_strips_black_kingside() -> None:
     """Capturing the black rook on its home square strips the corresponding black right."""
     pos = _apply("k6r/8/8/8/8/8/8/4K2R w Kk - 0 1", "h1", "h8")

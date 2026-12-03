@@ -1,7 +1,15 @@
-from dataclasses import dataclass, replace
+from collections import Counter
+from dataclasses import dataclass, field, fields, replace
 
 from drewbert.core.move import Move
 from drewbert.core.types import CastlingRights, Color, Piece, PieceType, Square
+from drewbert.core.zobrist import (
+    CASTLING_RIGHTS_KEYS,
+    EN_PASSANT_KEYS,
+    PIECE_SQUARE_KEYS,
+    WHITE_TO_MOVE_KEY,
+    gen_zobrist_hash,
+)
 
 
 @dataclass
@@ -19,7 +27,6 @@ class Undo:
     prev_castling_rights: CastlingRights
     prev_en_passant_target: Square | None
     prev_halfmove_clock: int
-    # Phase 3 will add: prev_zobrist_hash: int
 
 
 @dataclass
@@ -32,6 +39,12 @@ class Position:
 
     `squares` is a list of 64 entries indexed by `Square` (0..63), rank-major.
     Each entry is a `Piece` or `None`.
+
+    zobrist_hash_history is only appended and removed by make and unmake_move.
+    Any copy of a position object creates a fresh hash history object as long as
+    deepcopy or dataclasses.replace is used
+
+    remaining_material is used for checking insufficient material draw conditions.
     """
 
     squares: list[Piece | None]
@@ -40,6 +53,16 @@ class Position:
     en_passant_target: Square | None
     halfmove_clock: int
     fullmove_number: int
+    remaining_material: Counter[Piece] = field(init=False)
+    zobrist_hash: int = field(init=False)
+    zobrist_hash_history: list[int] = field(init=False, compare=False, default_factory=list)
+
+    def __post_init__(self) -> None:
+        self.remaining_material = Counter([x for x in self.squares if x is not None])
+        self.zobrist_hash = gen_zobrist_hash(
+            self.squares, self.castling_rights, self.side_to_move, self.en_passant_target
+        )
+        self.zobrist_hash_history.append(self.zobrist_hash)
 
     def piece_at(self, square: Square) -> Piece | None:
         return self.squares[square]
@@ -80,86 +103,111 @@ class Position:
         captured = self.piece_at(move.to_square)
         from_piece = self.piece_at(move.from_square)
 
+        if from_piece is None:
+            raise ValueError(f"Move: {move} has invalid from_square: {move.from_square}. No piece detected")
+
+        # ep handled separately.
+        if captured is not None:
+            self.zobrist_hash ^= PIECE_SQUARE_KEYS[captured.color][captured.type][move.to_square]
+            self.remaining_material[captured] -= 1
+
+        # promotions handled below.
         self.squares[move.to_square] = self.piece_at(move.from_square)
+        self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][from_piece.type][move.to_square]
+
         self.squares[move.from_square] = None
+        self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][from_piece.type][move.from_square]
 
         # handling castling - can identify by king moving either 2 or 3 spaces horizontally.
-        if from_piece is not None and from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) == 2:
+        if from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) == 2:
             # move the rook and handle castling rights
             if move.to_square % 8 == 6:  # kingside castling:
                 self.squares[move.to_square - 1] = self.squares[move.to_square + 1]
+                self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][PieceType.ROOK][move.to_square - 1]
+                self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][PieceType.ROOK][move.to_square + 1]
                 self.squares[move.to_square + 1] = None
                 if self.side_to_move == Color.WHITE:
                     self.castling_rights = replace(self.castling_rights, white_kingside=False, white_queenside=False)
-                else:
+                if self.side_to_move != Color.WHITE:
                     self.castling_rights = replace(self.castling_rights, black_kingside=False, black_queenside=False)
             elif move.to_square % 8 == 2:  # queenside castling:
                 self.squares[move.to_square + 1] = self.squares[move.to_square - 2]
                 self.squares[move.to_square - 2] = None
+                self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][PieceType.ROOK][move.to_square + 1]
+                self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][PieceType.ROOK][move.to_square - 2]
                 if self.side_to_move == Color.WHITE:
                     self.castling_rights = replace(self.castling_rights, white_kingside=False, white_queenside=False)
-                else:
+                if self.side_to_move != Color.WHITE:
                     self.castling_rights = replace(self.castling_rights, black_kingside=False, black_queenside=False)
 
-        # king moves - update castling rights
-        if from_piece is not None and from_piece.type == PieceType.KING:
+        # non-castling king moves - update castling rights
+        if from_piece.type == PieceType.KING and abs(move.from_square - move.to_square) != 2:
             if self.side_to_move == Color.WHITE:
                 self.castling_rights = replace(self.castling_rights, white_kingside=False, white_queenside=False)
-            else:
+            if self.side_to_move != Color.WHITE:
                 self.castling_rights = replace(self.castling_rights, black_kingside=False, black_queenside=False)
 
         # rook moves - update castling rights
-        if from_piece is not None and from_piece.type == PieceType.ROOK:
+        if from_piece.type == PieceType.ROOK:
             if self.side_to_move == Color.WHITE:
-                if move.from_square % 8 == 0:
+                if move.from_square == 0:
                     self.castling_rights = replace(self.castling_rights, white_queenside=False)
-                if move.from_square % 8 == 7:
+                if move.from_square == 7:
                     self.castling_rights = replace(self.castling_rights, white_kingside=False)
             else:
-                if move.from_square % 8 == 0:
+                if move.from_square == 56:
                     self.castling_rights = replace(self.castling_rights, black_queenside=False)
-                if move.from_square % 8 == 7:
+                if move.from_square == 63:
                     self.castling_rights = replace(self.castling_rights, black_kingside=False)
 
         # rook captured on starting square - update castling rights
         if captured is not None and captured.type == PieceType.ROOK:
-            if move.to_square == 56 and self.side_to_move == Color.WHITE:
+            if move.to_square == 56:
                 self.castling_rights = replace(self.castling_rights, black_queenside=False)
-            if move.to_square == 63 and self.side_to_move == Color.WHITE:
+            if move.to_square == 63:
                 self.castling_rights = replace(self.castling_rights, black_kingside=False)
-            if move.to_square == 0 and self.side_to_move == Color.BLACK:
+            if move.to_square == 0:
                 self.castling_rights = replace(self.castling_rights, white_queenside=False)
-            if move.to_square == 7 and self.side_to_move == Color.BLACK:
+            if move.to_square == 7:
                 self.castling_rights = replace(self.castling_rights, white_kingside=False)
+
+        # update zobrist hash by comparing castling rights to previous
+        for cr in fields(self.castling_rights):
+            if not getattr(self.castling_rights, cr.name) and getattr(prev_castling_rights, cr.name):
+                self.zobrist_hash ^= CASTLING_RIGHTS_KEYS[cr.name]
 
         # handling promotion
         if move.promotion is not None:
-            self.squares[move.to_square] = Piece(move.promotion, self.side_to_move)
+            promotion_piece = Piece(move.promotion, self.side_to_move)
+            self.squares[move.to_square] = promotion_piece
+            self.remaining_material[from_piece] -= 1
+            self.remaining_material[promotion_piece] += 1
+            self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][from_piece.type][move.to_square]
+            self.zobrist_hash ^= PIECE_SQUARE_KEYS[from_piece.color][move.promotion][move.to_square]
 
         # handling en passant captures
         dir = 1 if self.side_to_move == Color.WHITE else -1
-        if (
-            self.en_passant_target
-            and move.to_square == self.en_passant_target
-            and from_piece is not None
-            and from_piece.type == PieceType.PAWN
-        ):
+        if self.en_passant_target and move.to_square == self.en_passant_target and from_piece.type == PieceType.PAWN:
             captured = self.piece_at(self.en_passant_target - (8 * dir))
             self.squares[self.en_passant_target - (8 * dir)] = None
-
+            if captured is None:
+                raise ValueError(f"Captured piece at square {self.en_passant_target - (8 * dir)} not found")
+            self.zobrist_hash ^= PIECE_SQUARE_KEYS[captured.color][captured.type][self.en_passant_target - (8 * dir)]
+            self.remaining_material[captured] -= 1
         # set en_passant_target
+
+        if self.en_passant_target is not None:  # clear zobrist key
+            self.zobrist_hash ^= EN_PASSANT_KEYS[chr(97 + (self.en_passant_target % 8))]
+
         dir = +1 if self.side_to_move == Color.WHITE else -1
-        if (
-            abs(move.from_square - move.to_square) == 16
-            and from_piece is not None
-            and from_piece.type == PieceType.PAWN
-        ):
+        if abs(move.from_square - move.to_square) == 16 and from_piece.type == PieceType.PAWN:
             self.en_passant_target = move.to_square - (8 * dir)
+            self.zobrist_hash ^= EN_PASSANT_KEYS[chr(97 + (self.en_passant_target % 8))]
         else:
             self.en_passant_target = None
 
         # halfmove update
-        if captured is not None or (from_piece is not None and from_piece.type == PieceType.PAWN):
+        if captured is not None or from_piece.type == PieceType.PAWN:
             self.halfmove_clock = 0
         else:
             self.halfmove_clock += 1
@@ -170,21 +218,36 @@ class Position:
 
         # side_to_move update
         self.side_to_move = self.side_to_move.opposite
+        self.zobrist_hash ^= WHITE_TO_MOVE_KEY
 
-        return Undo(move, captured, prev_castling_rights, prev_en_passant_target, prev_halfmove_clock)
+        self.zobrist_hash_history.append(self.zobrist_hash)
+
+        return Undo(
+            move,
+            captured,
+            prev_castling_rights,
+            prev_en_passant_target,
+            prev_halfmove_clock,
+        )
 
     def unmake_move(self, undo: Undo) -> None:
         """Reverse the move described by `undo`, restoring all prior state."""
         move = undo.move
+        to_piece = self.piece_at(move.to_square)
 
         # undo promotions
         if move.promotion is not None:
             self.squares[move.from_square] = Piece(PieceType.PAWN, self.side_to_move.opposite)
+            self.remaining_material[Piece(move.promotion, self.side_to_move.opposite)] -= 1
+            self.remaining_material[Piece(PieceType.PAWN, self.side_to_move.opposite)] += 1
         else:
             self.squares[move.from_square] = self.squares[move.to_square]
 
+        # put piece back in material Counter
+        if undo.captured is not None:
+            self.remaining_material[undo.captured] += 1
+
         # undo castling - put the rook back
-        to_piece = self.piece_at(move.to_square)
         if abs(move.from_square - move.to_square) == 2 and to_piece and to_piece.type == PieceType.KING:
             if move.to_square % 8 == 6:  # kingside castling
                 self.squares[move.to_square + 1] = Piece(PieceType.ROOK, self.side_to_move.opposite)
@@ -216,3 +279,6 @@ class Position:
             self.fullmove_number -= 1
 
         self.side_to_move = self.side_to_move.opposite
+
+        self.zobrist_hash_history.pop()
+        self.zobrist_hash = self.zobrist_hash_history[-1]

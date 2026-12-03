@@ -1,6 +1,6 @@
 # benchmarks
 
-Each subdirectory is one benchmark (e.g. `perft/`, eventually `search/`, `eval/`).
+Each subdirectory is one benchmark (`perft/`, `search/`, eventually `eval/`).
 Each appends to its own `results.jsonl`. A single shared reader,
 `benchmarks/analyze.py`, summarises history across all of them.
 
@@ -64,6 +64,7 @@ change, not "change since first shown row").
 ## Per-benchmark docs
 
 - [`perft/`](perft/README.md) — movegen + make/unmake throughput
+- [`search/`](search/README.md) — fixed-depth search throughput, plus a profile of where search time goes
 
 ## Why min / median, not mean
 
